@@ -309,3 +309,34 @@ ext_sources.each do |source|
     es.id_regexp = source[:id_regexp]
   end
 end
+
+# Ontology release files loaded into ontology_terms for browsing (rake obo:download, then
+# rake obo:load_all, in this order). url is the official download address; git_repo is a
+# GitHub repository holding the same release file, used when url fails (from this server
+# raw.githubusercontent.com is unreachable, and HANCESTRO's PURL for hancestro-base.obo
+# returns 404).
+ontologies = [
+  { key: "collected-metazoan", name: "Uberon collected metazoan anatomy",
+    url: "http://purl.obolibrary.org/obo/uberon/collected-metazoan.obo" },
+  { key: "cl", name: "Cell Ontology", url: "http://purl.obolibrary.org/obo/cl.obo" },
+  { key: "efo", name: "Experimental Factor Ontology", url: "http://www.ebi.ac.uk/efo/efo.obo" },
+  { key: "fbbt", name: "Drosophila gross anatomy", url: "http://purl.obolibrary.org/obo/fbbt.obo" },
+  { key: "fbdv", name: "Drosophila development", url: "http://purl.obolibrary.org/obo/fbdv.obo" },
+  { key: "hancestro-base", name: "Human Ancestry Ontology",
+    url: "http://purl.obolibrary.org/obo/hancestro/hancestro-base.obo", git_repo: "EBISPOT/hancestro" },
+  { key: "hsapdv", name: "Human Developmental Stages", url: "http://purl.obolibrary.org/obo/hsapdv.obo" },
+  { key: "mmusdv", name: "Mouse Developmental Stages", url: "http://purl.obolibrary.org/obo/mmusdv.obo" },
+  { key: "mondo", name: "Mondo Disease Ontology", url: "http://purl.obolibrary.org/obo/mondo.obo" },
+  { key: "ncbitaxon", name: "NCBI organismal classification", url: "http://purl.obolibrary.org/obo/ncbitaxon.obo" },
+  { key: "pato", name: "Phenotype And Trait Ontology", url: "http://purl.obolibrary.org/obo/pato.obo",
+    git_repo: "pato-ontology/pato" },
+  { key: "uberon", name: "Uberon multi-species anatomy", url: "http://purl.obolibrary.org/obo/uberon.obo" },
+  { key: "wbbt", name: "C. elegans gross anatomy", url: "http://purl.obolibrary.org/obo/wbbt.obo" },
+  { key: "wbls", name: "C. elegans development", url: "http://purl.obolibrary.org/obo/wbls.obo" },
+  { key: "zfa", name: "Zebrafish anatomy and development", url: "http://purl.obolibrary.org/obo/zfa.obo" }
+]
+
+ontologies.each_with_index do |attributes, index|
+  ontology = Ontology.unscoped.find_or_initialize_by(key: attributes[:key])
+  ontology.update!(attributes.reverse_merge(git_repo: nil, git_path: nil).merge(position: index + 1))
+end

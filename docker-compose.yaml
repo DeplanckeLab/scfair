@@ -7,9 +7,9 @@ services:
     volumes:
       - ./src:/srv/scfair:cached
       - ./data:/data/scfair:rw,z
-    env_file: src/.env
+    env_file: .env
     environment:
-      - RAILS_ENV=production
+      - RAILS_ENV=${RAILS_ENV:-production}
       - ELASTICSEARCH_URL=http://elasticsearch:9200
     depends_on:
       postgres:
@@ -22,7 +22,7 @@ services:
 
   postgres:
     image: postgres:15.4
-    env_file: src/.env
+    env_file: .env
     volumes:
       - /data/scfair/postgresql:/var/lib/postgresql/data
     healthcheck:
@@ -35,13 +35,13 @@ services:
     restart: always
 
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.6
+    image: elasticsearch:9.5.7
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - ES_JAVA_OPTS=-Xms512m -Xmx512m
     volumes:
-      - /data/scfair/elasticsearch:/usr/share/elasticsearch/data
+      - /data/scfair/elasticsearch:/usr/share/elasticsearch/data:rw,z
     ports:
       - "9200:9200"
     healthcheck:

@@ -28,37 +28,41 @@ Adopting systematic data-sharing practices and standards is integral to fosterin
 
 ## Getting Started
 
-To set up the project, follow these steps:
+To set up the project, run the following Rake commands in sequence (inside the website container, e.g. `docker compose exec website rake ...`):
 
-1. Create a `/data` folder in the root directory of the project.
-2. Download the composite metazoan ontology file from the following link: [http://purl.obolibrary.org/obo/uberon/collected-metazoan.obo](http://purl.obolibrary.org/obo/uberon/collected-metazoan.obo).
-3. Place the downloaded file in the `/data/scfair` folder.
-
-After setting up the /data folder and placing the ontology file, run the following Rake commands in sequence:
-
-    rake db:create && rake db:migrate
-    rake 'obo:parse[/data/scfair/collected-metazoan.obo]'
-    rake 'obo:parse[/data/scfair/cl.obo]'
-    rake 'obo:parse[/data/scfair/efo.obo]'
-    rake 'obo:parse[/data/scfair/fbbt.obo]'
-    rake 'obo:parse[/data/scfair/fbdv.obo]'
-    rake 'obo:parse[/data/scfair/hancestro-base.obo]'
-    rake 'obo:parse[/data/scfair/hsapdv.obo]'
-    rake 'obo:parse[/data/scfair/mmusdv.obo]'
-    rake 'obo:parse[/data/scfair/mondo.obo]'
-    rake 'obo:parse[/data/scfair/ncbitaxon.obo]'
-    rake 'obo:parse[/data/scfair/pato.obo]'
-    rake 'obo:parse[/data/scfair/uberon.obo]'
-    rake 'obo:parse[/data/scfair/wbbt.obo]'
-    rake 'obo:parse[/data/scfair/wbls.obo]'
-    rake 'obo:parse[/data/scfair/zfa.obo]'
+    rake db:create db:migrate
+    rake db:seed          # includes the list of ontologies to load (db/seeds.rb)
+    rake obo:download     # downloads the current .obo releases to /data/scfair/ontologies (the repo's data/ontologies)
+    rake obo:load_all     # parses them into ontology_terms, in order, and records each release version
     rake scfair:setup
 
-These commands will parse the ontology file, update the adjacency lists, and finally, update the API.
+The ontologies are used only to browse facets. The list in `db/seeds.rb` gives each file's official download URL and, where needed, a GitHub repository holding the same release file. `obo:download` falls back to that repository when the URL fails: from the biccsrv3 server, `raw.githubusercontent.com` and `github.com` is not always reachable, and the PURL for `hancestro-base.obo` returns 404. `ONLY=pato,cl` restricts `obo:download` and `obo:load_all` to some ontologies. `rake obo:versions` lists the loaded release of each ontology.
 
 As an alternative to running the OBO parser on each ontology file, you can use the load_ontology.sh script to directly load a dump of the two ontology-related tables after adding the corresponding .csv files to the data directory.
 
 ## Operations
+
+To replace the production database with the dev one (short downtime), see [SYNC_PROD.md](SYNC_PROD.md).
+
+### Facets from h5ad metadata (via ASAP)
+
+Dataset facets (cell type, tissue, developmental stage, disease, organism, sex, assay, suspension type) come from the source APIs first. When a dataset has h5ad files, ASAP validates them and extracts their cell metadata. scFAIR imports that metadata with the compliance checks and uses it to replace the API facets, including the number of cells per term (`n_cells` on the facet join tables).
+
+```bash
+docker compose exec website rake compliance_checks:import_from_asap   # QUEUE_VALIDATION=1 asks ASAP to validate files it has not checked yet
+docker compose exec website rake h5ad_facets:import                    # DATASET_IDS=..., FORCE=1
+docker compose exec website rake validate_datasets index_db
+```
+
+scFAIR runs no checks of its own: validation and compliance statistics (`/stats`) come only from ASAP's scFAIR checks, and the local ontologies are used only for browsing. `validate_datasets` sets each dataset's status from ASAP's checks of its h5ad files:
+- `completed`: ASAP checked at least one file, whether it passed or not. The badge shows the result.
+- `failed`: ASAP could not validate any of the files.
+- `processing`: waiting for ASAP.
+- `unverifiable`: the dataset has no h5ad file.
+
+`completed` and `unverifiable` datasets are listed in search.
+
+`scfair:setup` runs these steps. A dataset keeps its API facets until every one of its h5ad files has an ASAP check. From then on, the file is the reference for all facets (`datasets.facets_source` = `h5ad`): a category the file doesn't carry, or carries only as "unknown", is left empty rather than filled from the API. Single Cell Portal studies are read through `/site/studies/{accession}`; the study's h5ad file (the one ASAP validates) is stored, and only studies without an h5ad file get their facets from the SCP annotations API. When a source API changes a dataset, the parser rewrites its facets and the next `h5ad_facets:import` applies the h5ad metadata again.
 
 ### Elasticsearch
 

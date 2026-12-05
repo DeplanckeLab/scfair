@@ -39,3 +39,11 @@ src/solr/test/data/
 src/.vscode/settings.json
 
 data/*
+
+# Ontology releases downloaded from the OBO Foundry for obo:parse (not in Git LFS)
+/data/ontologies/
+
+# sync_prod.sh
+/scfair.dump*
+/sync_prod.log
+/.sync_prod_state

@@ -1,6 +1,13 @@
 require "active_support/core_ext/integer/time"
 
 Rails.application.configure do
+  # The development stack is reached through the server's name (e.g. biccsrv3.epfl.ch),
+  # which Rails blocks by default outside production. Allow ACTION_MAILER_HOST plus any
+  # names listed in APP_HOSTS (comma-separated).
+  [ENV["ACTION_MAILER_HOST"], *ENV.fetch("APP_HOSTS", "").split(",")].map(&:to_s).map(&:strip).reject(&:empty?).uniq.each do |host|
+    config.hosts << host
+  end
+
   # Settings specified here will take precedence over those in config/application.rb.
 
   # Make code changes take effect immediately without server restart.

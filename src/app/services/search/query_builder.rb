@@ -28,7 +28,7 @@ module Search
 
       def base_filters
         [
-          { term: { status: "completed" } }
+          { terms: { status: Dataset::LISTED_STATUSES } }
         ]
       end
 

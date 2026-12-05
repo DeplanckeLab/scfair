@@ -32,17 +32,18 @@ namespace :scfair do
 
     Dataset.skip_indexing = true
 
-    tasks_to_run = [
-      "db:seed",
-      "api_updates",
-      "load_studies",
-      "load_ext_sources",
-      "validate_datasets"
-    ]
-
-    tasks_to_run.each do |task|
+    %w[db:seed api_updates load_studies load_ext_sources].each do |task|
       Rake::Task[task].invoke
     end
+
+    # Validation results and h5ad facet metadata from ASAP. Errors on single files are
+    # reported but do not stop the setup. QUEUE_VALIDATION=1 asks ASAP to validate the
+    # h5ad files it has not checked yet (they are picked up by a later run).
+    puts "Importing ASAP compliance checks and h5ad metadata..."
+    AsapComplianceCheckImporter.new.perform
+    H5adFacetImporter.new.perform
+
+    Rake::Task["validate_datasets"].invoke
 
     Dataset.skip_indexing = false
     Rake::Task["index_db"].invoke

@@ -21,6 +21,7 @@
               </span>
             <% end %>
             <%= dataset_scfair_compliance_list_icon(dataset) %>
+            <%= dataset_metadata_origin_badge(dataset) %>
           </div>
           <div class="flex items-center gap-2 text-xs text-gray-600 leading-none">
             <span><%= number_with_delimiter(dataset.cell_count) %> cells</span>

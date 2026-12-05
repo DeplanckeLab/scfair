@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
+ActiveRecord::Schema[8.0].define(version: 2026_12_02_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "citext"
   enable_extension "pg_catalog.plpgsql"
@@ -28,6 +28,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "cell_types_datasets", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "cell_type_id", null: false
+    t.bigint "n_cells"
     t.index ["cell_type_id"], name: "index_cell_types_datasets_on_cell_type_id"
     t.index ["dataset_id", "cell_type_id"], name: "index_cell_types_datasets_on_dataset_id_and_cell_type_id", unique: true
     t.index ["dataset_id"], name: "index_cell_types_datasets_on_dataset_id"
@@ -48,6 +49,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
     t.uuid "file_resource_id"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.jsonb "metadata"
     t.index ["asap_id"], name: "index_compliance_checks_on_asap_id", unique: true
     t.index ["checked_at"], name: "index_compliance_checks_on_checked_at"
     t.index ["file_resource_id"], name: "index_compliance_checks_on_file_resource_id"
@@ -79,6 +81,8 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
     t.string "source_version"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "facets_source", default: "api", null: false
+    t.string "facet_metadata_digest"
     t.index ["cell_count"], name: "index_datasets_on_cell_count"
     t.index ["doi"], name: "index_datasets_on_doi"
     t.index ["source_id"], name: "index_datasets_on_source_id"
@@ -90,6 +94,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_developmental_stages", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "developmental_stage_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "developmental_stage_id"], name: "index_datasets_dev_stages_on_dataset_id_and_dev_stage_id", unique: true
     t.index ["dataset_id"], name: "index_datasets_developmental_stages_on_dataset_id"
     t.index ["developmental_stage_id"], name: "index_datasets_developmental_stages_on_developmental_stage_id"
@@ -98,6 +103,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_diseases", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "disease_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "disease_id"], name: "index_datasets_diseases_on_dataset_id_and_disease_id", unique: true
     t.index ["dataset_id"], name: "index_datasets_diseases_on_dataset_id"
     t.index ["disease_id"], name: "index_datasets_diseases_on_disease_id"
@@ -106,6 +112,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_organisms", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "organism_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "organism_id"], name: "index_datasets_organisms_on_dataset_id_and_organism_id", unique: true
     t.index ["dataset_id"], name: "index_datasets_organisms_on_dataset_id"
     t.index ["organism_id"], name: "index_datasets_organisms_on_organism_id"
@@ -114,6 +121,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_sexes", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "sex_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "sex_id"], name: "index_datasets_sexes_on_dataset_id_and_sex_id", unique: true
     t.index ["dataset_id"], name: "index_datasets_sexes_on_dataset_id"
     t.index ["sex_id"], name: "index_datasets_sexes_on_sex_id"
@@ -122,6 +130,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_suspension_types", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "suspension_type_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "suspension_type_id"], name: "idx_ds_st", unique: true
     t.index ["dataset_id"], name: "index_datasets_suspension_types_on_dataset_id"
     t.index ["suspension_type_id"], name: "index_datasets_suspension_types_on_suspension_type_id"
@@ -130,6 +139,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_technologies", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "technology_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "technology_id"], name: "index_datasets_technologies_on_dataset_id_and_technology_id", unique: true
     t.index ["dataset_id"], name: "index_datasets_technologies_on_dataset_id"
     t.index ["technology_id"], name: "index_datasets_technologies_on_technology_id"
@@ -138,6 +148,7 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   create_table "datasets_tissues", id: false, force: :cascade do |t|
     t.uuid "dataset_id", null: false
     t.uuid "tissue_id", null: false
+    t.bigint "n_cells"
     t.index ["dataset_id", "tissue_id"], name: "index_datasets_tissues_on_dataset_id_and_tissue_id", unique: true
     t.index ["dataset_id"], name: "index_datasets_tissues_on_dataset_id"
     t.index ["tissue_id"], name: "index_datasets_tissues_on_tissue_id"
@@ -189,20 +200,18 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
     t.datetime "updated_at", null: false
   end
 
-  create_table "ontology_coverage", id: :uuid, default: -> { "uuid_generate_v4()" }, force: :cascade do |t|
-    t.uuid "source_id", null: false
-    t.string "category"
-    t.integer "records_count", default: 0, null: false
-    t.integer "relationships_count", default: 0, null: false
-    t.integer "records_with_ontology_count", default: 0, null: false
-    t.integer "records_missing_ontology_count", default: 0, null: false
-    t.integer "parsing_issues_count", default: 0, null: false
-    t.boolean "manually_curated", default: false, null: false
+  create_table "ontologies", id: :uuid, default: -> { "uuid_generate_v4()" }, force: :cascade do |t|
+    t.string "key", null: false
+    t.string "name", null: false
+    t.string "url", null: false
+    t.string "git_repo"
+    t.string "git_path"
+    t.integer "position", default: 0, null: false
+    t.string "data_version"
+    t.datetime "loaded_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["category"], name: "index_ontology_coverage_on_category"
-    t.index ["source_id", "category"], name: "index_ontology_coverage_on_source_id_and_category", unique: true
-    t.index ["source_id"], name: "index_ontology_coverage_on_source_id"
+    t.index ["key"], name: "index_ontologies_on_key", unique: true
   end
 
   create_table "ontology_term_relationships", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -335,6 +344,5 @@ ActiveRecord::Schema[8.0].define(version: 2026_08_29_170000) do
   add_foreign_key "datasets_tissues", "datasets"
   add_foreign_key "datasets_tissues", "tissues"
   add_foreign_key "file_resources", "datasets"
-  add_foreign_key "ontology_coverage", "sources"
   add_foreign_key "studies", "journals"
 end

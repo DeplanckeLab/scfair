@@ -43,6 +43,23 @@ module ApplicationHelper
     "#{asap_base_url}/standalone_compliance_checks/#{asap_id}"
   end
 
+  # Where the dataset's facets (cell types, tissues, ...) come from: the metadata ASAP
+  # extracted from its h5ad file, or the source's API.
+  def dataset_metadata_origin_badge(dataset)
+    if dataset.facets_from_h5ad?
+      label = "H5AD metadata"
+      title = "Cell types, tissues and other facets read from the h5ad file by ASAP"
+      css = "bg-brand-light/10 text-brand-dark"
+    else
+      label = "API metadata"
+      title = "Cell types, tissues and other facets from the #{dataset.source&.name} API"
+      css = "bg-gray-100 text-gray-700"
+    end
+
+    content_tag(:span, label, title: title,
+                class: "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium #{css}")
+  end
+
   def dataset_scfair_compliance_list_icon(dataset)
     check = dataset.latest_compliance_check
     passed = check&.passed
@@ -55,6 +72,8 @@ module ApplicationHelper
       icon_class = "text-gray-300"
       title = if passed == false
                 "scFAIR not compliant"
+              elsif dataset.unverifiable?
+                "scFAIR compliance cannot be checked (no h5ad file)"
               else
                 "scFAIR not yet validated"
               end

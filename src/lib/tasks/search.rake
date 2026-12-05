@@ -15,14 +15,12 @@ namespace :search do
       client.indices.delete(index: alias_name)
     end
 
-    if client.indices.exists?(index: index_name)
-      puts "Index #{index_name} already exists"
+    # search:index_datasets replaces the aliased index with a new timestamped one: only
+    # create a first index when there is no alias yet.
+    if client.indices.exists_alias?(name: alias_name)
+      puts "Alias #{alias_name} -> #{client.indices.get_alias(name: alias_name).keys.join(', ')} already exists"
     else
-      client.indices.create(index: index_name, body: body)
-      puts "Created index #{index_name}"
-    end
-
-    unless client.indices.exists_alias?(name: alias_name)
+      client.indices.create(index: index_name, body: body) unless client.indices.exists?(index: index_name)
       client.indices.put_alias(index: index_name, name: alias_name)
       puts "Aliased #{index_name} -> #{alias_name}"
     end
@@ -34,25 +32,30 @@ namespace :search do
     client = ElasticsearchClient
     alias_name = "datasets"
 
+    # The new index is built next to the live one, and the alias is switched in one step
+    # at the end: the site keeps searching the old index during the rebuild.
     begin
-      aliased = client.indices.get_alias(name: alias_name).keys
+      old_indices = client.indices.get_alias(name: alias_name).keys
     rescue StandardError
-      aliased = []
+      old_indices = []
     end
 
-    aliased.each do |idx|
-      puts "Deleting index #{idx}"
-      client.indices.delete(index: idx) rescue nil
+    # A per-dataset indexing job (Dataset after_commit) that writes while no alias exists
+    # makes Elasticsearch create a real "datasets" index, which blocks the alias.
+    if client.indices.exists?(index: alias_name) && !client.indices.exists_alias?(name: alias_name)
+      puts "Deleting stray index #{alias_name}"
+      client.indices.delete(index: alias_name)
     end
 
-    index_name = "datasets-v1"
+    # INDEX_NAME: name of the new index; SWAP=0: leave the alias as is (sync_prod.sh
+    # switches it at cutover, together with the database).
+    index_name = ENV["INDEX_NAME"].presence || "datasets-#{Time.now.utc.strftime('%Y%m%d%H%M%S')}"
+    swap = ENV["SWAP"] != "0"
     mapping_path = Rails.root.join("config/elasticsearch/datasets.json")
     body = JSON.parse(File.read(mapping_path))
+    body["settings"] = (body["settings"] || {}).deep_merge("index" => { "refresh_interval" => -1 })
     client.indices.create(index: index_name, body: body)
-    client.indices.put_alias(index: index_name, name: alias_name)
-    puts "Aliased #{index_name} -> #{alias_name}"
-
-    client.indices.put_settings(index: "datasets", body: { index: { refresh_interval: -1 } })
+    puts "Building #{index_name} (live index: #{old_indices.join(', ').presence || 'none'})"
 
     puts "Building ancestor cache..."
     start_cache = Time.now
@@ -85,7 +88,7 @@ namespace :search do
 
     puts "Ancestor cache built in #{(Time.now - start_cache).round(2)}s (#{ancestor_cache.size} terms)"
 
-    scope = Dataset.completed.includes(
+    scope = Dataset.where(status: Dataset::LISTED_STATUSES).includes(
       :study, :source, :cell_types, :suspension_types,
       :organisms, :tissues, :developmental_stages, :diseases, :sexes, :technologies
     )
@@ -99,12 +102,18 @@ namespace :search do
 
     scope.find_in_batches(batch_size: batch_size) do |batch|
       batch.each do |dataset|
-        buffer << { index: { _index: "datasets", _id: dataset.id } }
+        buffer << { index: { _index: index_name, _id: dataset.id } }
         buffer << Search::DatasetDocumentBuilder.new(dataset, ancestor_cache: ancestor_cache).as_json
       end
 
+      attempts = 0
       begin
-        ElasticsearchClient.bulk(body: buffer, refresh: false)
+        attempts += 1
+        response = ElasticsearchClient.bulk(body: buffer, refresh: false)
+        if response["errors"]
+          failed = response["items"].filter_map { |item| item.dig("index", "error") && "#{item.dig('index', '_id')}: #{item.dig('index', 'error', 'reason')}" }
+          puts "WARNING: #{failed.size} documents rejected in this batch: #{failed.first(3).join(' | ')}"
+        end
         processed += batch.size
 
         elapsed = Time.now - start_time
@@ -115,44 +124,56 @@ namespace :search do
 
         puts "Indexed #{processed}/#{total} (#{(processed.to_f / total * 100).round(1)}%) | Rate: #{rate.round(1)} docs/s | ETA: #{eta_formatted}"
       rescue StandardError => e
+        raise if attempts >= 5
+
         puts "ERROR in batch starting at #{processed}: #{e.message}"
         puts "Retrying in 2s..."
         sleep 2
         retry
-      ensure
-        buffer.clear
       end
+      buffer.clear
     end
 
     puts "Finalizing index..."
-    client.indices.put_settings(index: "datasets", body: { index: { refresh_interval: "1s" } })
-    client.indices.refresh(index: "datasets")
+    client.indices.put_settings(index: index_name, body: { index: { refresh_interval: "1s" } })
+    client.indices.refresh(index: index_name)
+
+    if swap
+      actions = old_indices.map { |idx| { remove: { index: idx, alias: alias_name } } }
+      actions << { add: { index: index_name, alias: alias_name } }
+      client.indices.update_aliases(body: { actions: actions })
+      puts "Aliased #{index_name} -> #{alias_name}"
+      old_indices.each do |idx|
+        puts "Deleting previous index #{idx}"
+        client.indices.delete(index: idx)
+      end
+    else
+      puts "Built #{index_name} (alias #{alias_name} left on #{old_indices.join(', ').presence || 'none'})"
+    end
 
     total_time = Time.now - start_time
     puts "✓ Datasets reindexed in #{(total_time / 60).round(1)} minutes avg: #{(total / total_time).round(1)} docs/s"
   end
 
-  desc "Validate processing datasets then bulk-index completed ones (SOURCES=asap,cxg)"
+  desc "Set statuses of processing datasets from ASAP checks, then bulk-index listed ones (SOURCES=asap,cxg)"
   task index_new_datasets: :environment do
     STDOUT.sync = true
     source_slugs = ENV.fetch("SOURCES", "asap,cxg").split(",").map(&:strip).reject(&:blank?)
+    sources = Source.where(slug: source_slugs)
 
     begin
       Dataset.skip_indexing = true
-      source_slugs.each do |slug|
-        puts "Validating processing datasets for #{slug}..."
-        DatasetValidator.new(slug).validate!
-      end
+      puts "Updating statuses of processing datasets for #{source_slugs.join(', ')}..."
+      DatasetStatusUpdater.new(scope: Dataset.processing.where(source: sources)).perform
     ensure
       Dataset.skip_indexing = false
     end
 
-    sources = Source.where(slug: source_slugs)
-    scope = Dataset.completed.where(source: sources).includes(
+    scope = Dataset.where(status: Dataset::LISTED_STATUSES, source: sources).includes(
       :study, :source, :cell_types, :suspension_types,
       :organisms, :tissues, :developmental_stages, :diseases, :sexes, :technologies
     )
-    puts "Bulk indexing #{scope.count} completed datasets for #{source_slugs.join(', ')}..."
+    puts "Bulk indexing #{scope.count} listed datasets for #{source_slugs.join(', ')}..."
     Search::DatasetIndexer.bulk_index(scope)
     puts "Done."
   end
@@ -181,7 +202,16 @@ namespace :search do
   task index_ontology_terms: :environment do
     STDOUT.sync = true
     client = ElasticsearchClient
-    index_alias = "ontology_terms"
+    alias_name = "ontology_terms"
+    # INDEX_NAME: build a new index instead of writing into the aliased one; SWAP=0 leaves
+    # the alias on the current index (switched later by sync_prod.sh).
+    new_index = ENV["INDEX_NAME"].presence
+    index_alias = new_index || alias_name
+    if new_index
+      body = JSON.parse(File.read(Rails.root.join("config/elasticsearch/ontology_terms.json")))
+      client.indices.create(index: new_index, body: body)
+      puts "Building #{new_index}"
+    end
 
     used_by_category = Facet.models_with_ontology.transform_values do |model|
       model.where.not(ontology_term_id: nil).distinct.pluck(:ontology_term_id)
@@ -276,5 +306,14 @@ namespace :search do
 
     client.indices.refresh(index: index_alias)
     puts "✓ Indexed #{total} ontology terms."
+
+    if new_index && ENV["SWAP"] != "0"
+      old_indices = client.indices.exists_alias?(name: alias_name) ? client.indices.get_alias(name: alias_name).keys : []
+      actions = old_indices.map { |idx| { remove: { index: idx, alias: alias_name } } }
+      actions << { add: { index: new_index, alias: alias_name } }
+      client.indices.update_aliases(body: { actions: actions })
+      old_indices.each { |idx| client.indices.delete(index: idx) }
+      puts "Aliased #{new_index} -> #{alias_name}"
+    end
   end
 end
